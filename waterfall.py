@@ -271,9 +271,11 @@ class SceneGeometry:
 
         self.idx_mtn = flat_idx(self.distant_mtn)
         self.idx_mtn_snow = flat_idx(self.distant_mtn_snow)
+        self.idx_rim_trunks = flat_idx(self.rim_trunks)
+        self.rim_trunks_noise_1d = self.noise_fine[self.rim_trunks, None]
         self.idx_rim_trees = flat_idx(self.rim_trees)
         self.idx_rim_snow = flat_idx(self.rim_tree_snow)
-        self.rim_trees_noise_1d = self.noise_fine[self.rim_trees, None]
+        self.rim_trees_shade_1d = self.rim_trees_shade[self.rim_trees, None]
 
         self.idx_recess = flat_idx(self.canyon_recess)
         self.recess_noise_1d = self.noise_med[self.canyon_recess, None]
@@ -471,8 +473,8 @@ class SceneGeometry:
         # Rim silhouette pine trees & top cliff trees
         self._build_rim_trees(yy, xx, left_rim_y, right_rim_y)
 
-        # Sky mask (strictly above cliffs, canyon recess, and distant mountains)
-        self.sky = ~(self.left_cliff | self.right_cliff | self.canyon_recess | self.distant_mtn | self.rim_trees)
+        # Sky mask (strictly above cliffs, canyon recess, distant mountains, and rim trees/trunks)
+        self.sky = ~(self.left_cliff | self.right_cliff | self.canyon_recess | self.distant_mtn | self.rim_trees | self.rim_trunks)
 
     def _build_rim_trees(
         self,
@@ -481,36 +483,84 @@ class SceneGeometry:
         left_rim_y: np.ndarray,
         right_rim_y: np.ndarray,
     ) -> None:
-        rim_trees = np.zeros((self.h, self.w), dtype=bool)
+        rim_foliage = np.zeros((self.h, self.w), dtype=bool)
+        rim_trunks = np.zeros((self.h, self.w), dtype=bool)
         rim_snow = np.zeros((self.h, self.w), dtype=bool)
+        rim_shade = np.zeros((self.h, self.w), dtype=np.float32)
 
-        # Pine trees along far left rim
-        pines = [(8, 22, 14, 6), (19, 23, 17, 7), (31, 24, 15, 6), (44, 26, 12, 5)]
+        def draw_rim_seg(x0: float, y0: float, x1: float, y1: float, r0: float, r1: float) -> None:
+            nonlocal rim_trunks
+            dx = x1 - x0
+            dy = y1 - y0
+            len2 = dx * dx + dy * dy + 1e-6
+            t_proj = clamp01(((xx - x0) * dx + (yy - y0) * dy) / len2)
+            px = x0 + t_proj * dx
+            py = y0 + t_proj * dy
+            rad = r0 + (r1 - r0) * t_proj
+            rim_trunks |= np.hypot(xx - px, yy - py) <= rad
+
+        # Pine / Christmas trees along far left rim (with visible brown trunks!)
+        pines = [(8, 25, 14, 5.5), (19, 26, 17, 6.5), (31, 26, 14, 5.5), (43, 27, 11, 4.5)]
         for cx, base_y, height, half_w in pines:
+            # Brown trunk anchored on ridge below lowest pine tier
+            draw_rim_seg(cx, base_y + 1.0, cx, base_y - height * 0.35, 1.0, 0.7)
+            foliage_bot = base_y - 2.5
             for tier in range(3):
-                ty_top = base_y - height + tier * (height * 0.26)
-                ty_bot = ty_top + height * 0.48
-                tw = half_w * (0.45 + 0.30 * tier)
+                ty_top = foliage_bot - height * 0.85 + tier * (height * 0.23)
+                ty_bot = ty_top + height * 0.42
+                tw = half_w * (0.42 + 0.29 * tier)
                 in_y = (yy >= ty_top) & (yy <= ty_bot)
                 frac = clamp01((yy - ty_top) / max(1.0, ty_bot - ty_top))
                 mask = in_y & (np.abs(xx - cx) <= tw * frac + 0.4 * self.noise_fine)
-                rim_trees |= mask
-                rim_snow |= mask & (frac < 0.42) & (self.noise_fine > 0.25)
+                rim_foliage |= mask
+                sh = clamp01(0.65 - 0.35 * ((xx - cx) / max(1.0, tw)) - 0.25 * frac + 0.25 * (self.noise_fine - 0.5))
+                rim_shade = np.where(mask, sh, rim_shade)
+                rim_snow |= mask & (frac < 0.44) & (self.noise_fine > 0.24)
 
-        # Two small rounded trees near canyon lips (like the screenshots)
-        round_trees = [(63, 27, 8, 9), (146, 26, 9, 11), (176, 17, 10, 12)]
-        for cx, base_y, ry, rx in round_trees:
-            # Trunk
-            trunk = (np.abs(xx - cx) <= 1.2) & (yy >= base_y - ry * 0.5) & (yy <= base_y + 3.0)
-            # Crown
-            cy = base_y - ry * 0.85
-            d = ((xx - cx) / rx) ** 2 + ((yy - cy) / (ry * 0.72)) ** 2
-            crown = d + 0.35 * (self.noise_fine - 0.5) <= 1.0
-            rim_trees |= trunk | crown
-            rim_snow |= crown & (yy < cy + 1.0) & (self.noise_fine > 0.32)
+        # Refined cliff-top trees with brown trunks, forked branches & clustered leaf puffs
+        cliff_trees = [
+            (62.0, 30.0, 9.5, 10.5),
+            (146.0, 29.0, 10.5, 11.5),
+            (176.0, 21.0, 11.0, 12.5),
+        ]
+        sub_lobes = [
+            (-0.46, -0.92, 0.52, 0.46),
+            (0.42, -0.88, 0.50, 0.44),
+            (-0.04, -1.25, 0.55, 0.48),
+            (-0.18, -0.74, 0.46, 0.40),
+            (0.24, -0.70, 0.44, 0.38),
+        ]
+        canopy_field_all = np.zeros((self.h, self.w), dtype=np.float32)
+        for cx, base_y, ry, rx in cliff_trees:
+            # Main brown trunk + 3 forked Y-branches reaching into leaf clusters
+            trunk_top = base_y - ry * 0.72
+            draw_rim_seg(cx, base_y + 1.0, cx + 0.4, trunk_top, 1.35, 0.90)
+            draw_rim_seg(cx + 0.2, trunk_top + 1.5, cx - rx * 0.42, trunk_top - ry * 0.28, 0.85, 0.50)
+            draw_rim_seg(cx + 0.3, trunk_top + 1.2, cx + rx * 0.38, trunk_top - ry * 0.26, 0.85, 0.50)
+            draw_rim_seg(cx + 0.3, trunk_top, cx - 0.4, trunk_top - ry * 0.45, 0.80, 0.45)
 
-        self.rim_trees = rim_trees & (~self.left_cliff) & (~self.right_cliff)
+            for ox, oy, sx, sy in sub_lobes:
+                lx = cx + ox * rx
+                ly = base_y + oy * ry
+                lrx = sx * rx
+                lry = sy * ry
+                d = np.sqrt(((xx - lx) / lrx) ** 2 + ((yy - ly) / lry) ** 2)
+                val = 1.0 - d + 0.40 * (self.noise_fine - 0.5) + 0.16 * (self.noise_med - 0.5)
+                sh = clamp01(0.62 - 0.48 * ((yy - ly) / lry) - 0.25 * ((xx - lx) / lrx) + 0.20 * (self.noise_fine - 0.5))
+                better = val > canopy_field_all
+                canopy_field_all = np.maximum(canopy_field_all, val)
+                rim_shade = np.where(better, sh, rim_shade)
+                is_leaf = val > 0.10
+                rim_foliage |= is_leaf
+                rim_snow |= is_leaf & (yy < ly + lry * 0.08) & (self.noise_fine > 0.28)
+
+        cliff_mask = (~self.left_cliff) & (~self.right_cliff)
+        self.rim_trees = rim_foliage & cliff_mask
+        # Keep brown trunks & forks visible below foliage and in clefts between leaf clusters
+        self.rim_trunks = rim_trunks & cliff_mask & ((~self.rim_trees) | (canopy_field_all < 0.34))
+        self.rim_trees = self.rim_trees & (~self.rim_trunks)
         self.rim_tree_snow = rim_snow & self.rim_trees
+        self.rim_trees_shade = rim_shade
 
     def _build_water(self, yy: np.ndarray, xx: np.ndarray) -> None:
         y1 = yy[:, 0]
@@ -1062,9 +1112,14 @@ class WaterfallRenderer:
             snow_col = lerp(rgb(0.89, 0.93, 0.98), rgb(0.54, 0.64, 0.82), st.night)
             img_flat[g.idx_mtn_snow] = lerp(img_flat[g.idx_mtn_snow], snow_col, st.snow_cover * 0.85)
 
-        # Rim trees (pines & small canyon-edge trees)
-        tree_base = lerp(lerp(rgb(0.22, 0.30, 0.32), rgb(0.24, 0.45, 0.18), st.spring), rgb(0.08, 0.14, 0.19), st.night)
-        img_flat[g.idx_rim_trees] = lerp(tree_base * 0.72, tree_base * 1.18, g.rim_trees_noise_1d)
+        # Rim tree trunks & branches (warm dark brown bark, never green!)
+        r_bark_dark = lerp(rgb(0.16, 0.10, 0.08), rgb(0.06, 0.06, 0.10), st.night)
+        r_bark_lit = lerp(rgb(0.34, 0.22, 0.15), rgb(0.14, 0.12, 0.19), st.night)
+        img_flat[g.idx_rim_trunks] = lerp(r_bark_dark, r_bark_lit, g.rim_trunks_noise_1d)
+
+        # Rim trees foliage (pines & clustered cliff-top trees)
+        tree_base = lerp(lerp(rgb(0.22, 0.30, 0.32), rgb(0.24, 0.46, 0.18), st.spring), rgb(0.08, 0.14, 0.19), st.night)
+        img_flat[g.idx_rim_trees] = lerp(tree_base * 0.65, tree_base * 1.26, g.rim_trees_shade_1d)
 
         if st.snow_cover > 0.02:
             snow_col = lerp(rgb(0.92, 0.95, 1.00), rgb(0.58, 0.69, 0.86), st.night)
