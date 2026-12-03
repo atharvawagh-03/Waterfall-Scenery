@@ -626,55 +626,63 @@ class SceneGeometry:
         self.boulder_shade = boulder_shade
         self.boulder_top = boulder_top
 
-        # Crisp 3/4 perspective wooden park bench on the sloping left bank (x=55..77, y=184..198)
-        bx0, by0 = 56, 184
-        bw = 19
+        # Crisp, undistorted 3/4 perspective wooden park bench on the slope (x=54..75, y=185..198)
+        bx0, by0 = 54, 185
         bench_wood = np.zeros((self.h, self.w), dtype=bool)
         bench_shade = np.zeros((self.h, self.w), dtype=np.float32)
         bench_snow = np.zeros((self.h, self.w), dtype=bool)
 
-        def paint_plank(x_start: int, x_end: int, y_left: int, y_right: int, thickness: int, shade: float, snow_top: bool = False) -> None:
-            for xi in range(x_start, x_end + 1):
-                t = (xi - x_start) / max(1, x_end - x_start)
-                yi = int(round(y_left + (y_right - y_left) * t))
-                for dy in range(thickness):
-                    py = yi + dy
+        def paint_rect(x0: int, x1: int, y0: int, y1: int, shade: float, snow: bool = False) -> None:
+            for xi in range(x0, x1 + 1):
+                # Subtle 1px perspective drop on the right third so planks stay crisp without stair-stepping
+                drop = 1 if xi >= bx0 + 13 else 0
+                for py in range(y0 + drop, y1 + drop + 1):
                     if 0 <= xi < self.w and 0 <= py < self.h:
                         bench_wood[py, xi] = True
-                        bench_shade[py, xi] = shade if dy == 0 else max(0.15, shade - 0.28)
-                        if snow_top and dy == 0:
+                        bench_shade[py, xi] = shade
+                        if snow and py == y0 + drop:
                             bench_snow[py, xi] = True
 
-        # Legs & vertical back posts (dark shaded wood)
-        for lx, ly_top, ly_bot in (
-            (bx0 + 1, by0, by0 + 11),
-            (bx0 + bw - 2, by0 + 3, by0 + 14),
-            (bx0 - 1, by0 + 5, by0 + 11),
-            (bx0 + bw, by0 + 8, by0 + 14),
-        ):
-            for py in range(ly_top, ly_bot + 1):
-                if 0 <= lx < self.w and 0 <= py < self.h:
-                    bench_wood[py, lx] = True
-                    bench_shade[py, lx] = 0.22
+        # Backrest: solid 2px top plank + 1px dark shadow groove + solid 2px lower plank
+        paint_rect(bx0 + 1, bx0 + 18, by0, by0, shade=0.96, snow=True)
+        paint_rect(bx0 + 1, bx0 + 18, by0 + 1, by0 + 1, shade=0.72)
+        paint_rect(bx0 + 1, bx0 + 18, by0 + 2, by0 + 2, shade=0.22)
+        paint_rect(bx0 + 1, bx0 + 18, by0 + 3, by0 + 3, shade=0.76)
+        paint_rect(bx0 + 1, bx0 + 18, by0 + 4, by0 + 4, shade=0.48)
 
-        # Backrest: 3 crisp solid horizontal slats following the bank's perspective slope
-        paint_plank(bx0, bx0 + bw - 1, by0, by0 + 3, thickness=1, shade=0.92, snow_top=True)
-        paint_plank(bx0, bx0 + bw - 1, by0 + 2, by0 + 5, thickness=1, shade=0.72, snow_top=False)
-        paint_plank(bx0, bx0 + bw - 1, by0 + 4, by0 + 7, thickness=1, shade=0.58, snow_top=False)
+        # Solid 2px seat deck extending forward-right in 3/4 view
+        paint_rect(bx0 + 1, bx0 + 20, by0 + 6, by0 + 6, shade=0.90, snow=True)
+        paint_rect(bx0 + 1, bx0 + 20, by0 + 7, by0 + 7, shade=0.38)
 
-        # Solid 2px-thick seat deck angled forward
-        paint_plank(bx0 - 1, bx0 + bw, by0 + 6, by0 + 9, thickness=2, shade=0.86, snow_top=True)
-
-        # Left and right side armrests connecting backrest to front posts
-        paint_plank(bx0 - 1, bx0 + 1, by0 + 5, by0 + 4, thickness=1, shade=0.78, snow_top=False)
-        paint_plank(bx0 + bw - 2, bx0 + bw, by0 + 7, by0 + 8, thickness=1, shade=0.78, snow_top=False)
+        # Sturdy legs, back posts & right-side 3/4 armrest frame
+        frame_pixels = [
+            # Back-left post & leg
+            *((bx0 + 1, py, 0.28) for py in range(by0, by0 + 11)),
+            # Front-left leg
+            *((bx0 + 3, py, 0.22) for py in range(by0 + 7, by0 + 12)),
+            # Back-right post & leg
+            *((bx0 + 17, py, 0.28) for py in range(by0 + 1, by0 + 12)),
+            # Front-right post & leg
+            *((bx0 + 20, py, 0.25) for py in range(by0 + 6, by0 + 13)),
+            # Left armrest
+            (bx0, by0 + 4, 0.65),
+            (bx0 + 1, by0 + 4, 0.65),
+            # Right armrest sloping gently forward
+            (bx0 + 18, by0 + 4, 0.78),
+            (bx0 + 19, by0 + 5, 0.78),
+            (bx0 + 20, by0 + 5, 0.62),
+        ]
+        for fx, fy, fsh in frame_pixels:
+            if 0 <= fx < self.w and 0 <= fy < self.h:
+                bench_wood[fy, fx] = True
+                bench_shade[fy, fx] = fsh
 
         self.bench = bench_wood
         self.bench_shade = bench_shade
         self.bench_snow = bench_snow
 
     def _build_tree(self, yy: np.ndarray, xx: np.ndarray) -> None:
-        # Hero tree rooted at (40, 184) on the sloping left bank
+        # Hero tree rooted at (37, 185) matching reference silhouette & upper branches
         trunk = np.zeros((self.h, self.w), dtype=bool)
 
         def draw_segment(x0: float, y0: float, x1: float, y1: float, r0: float, r1: float) -> None:
@@ -690,67 +698,76 @@ class SceneGeometry:
             trunk |= dist <= rad
 
         # Main curved trunk & root flare
-        draw_segment(39.0, 186.0, 42.0, 163.0, 4.3, 2.8)
-        draw_segment(42.0, 163.0, 44.5, 142.0, 2.8, 2.0)
-        # Primary limbs & fine interior twigs
-        draw_segment(43.5, 148.0, 22.0, 130.0, 2.0, 0.85)
-        draw_segment(44.5, 142.0, 42.0, 113.0, 1.9, 0.85)
-        draw_segment(44.5, 144.0, 64.0, 126.0, 1.9, 0.85)
-        draw_segment(32.0, 138.0, 16.0, 121.0, 1.2, 0.65)
-        draw_segment(54.0, 135.0, 73.0, 124.0, 1.2, 0.65)
-        draw_segment(43.0, 127.0, 56.0, 114.0, 1.0, 0.55)
-        # Grounded roots
-        draw_segment(39.0, 185.0, 32.0, 188.0, 1.6, 0.6)
-        draw_segment(40.0, 185.0, 46.5, 188.0, 1.6, 0.6)
+        draw_segment(37.0, 186.0, 41.0, 162.0, 3.6, 2.5)
+        draw_segment(41.0, 162.0, 43.0, 144.0, 2.5, 1.9)
+        draw_segment(37.0, 185.0, 31.0, 188.0, 1.4, 0.5)
+        draw_segment(38.0, 185.0, 44.0, 188.0, 1.4, 0.5)
 
-        # Denser, richer multi-lobe canopy dome (18 overlapping organic clusters)
+        # Lower forked limbs visibly spreading under the canopy
+        draw_segment(41.5, 152.0, 27.0, 138.0, 1.5, 0.75)
+        draw_segment(27.0, 138.0, 19.0, 130.0, 0.85, 0.55)
+        draw_segment(42.5, 150.0, 56.0, 139.0, 1.5, 0.75)
+        draw_segment(56.0, 139.0, 68.0, 135.0, 0.85, 0.55)
+
+        # Upper trunk & distinct Y-shaped branches peeking cleanly among the top leaf bushes
+        draw_segment(43.0, 144.0, 42.0, 114.0, 1.7, 0.80)
+        draw_segment(42.0, 114.0, 34.0, 100.0, 0.80, 0.50)
+        draw_segment(42.0, 114.0, 50.0, 99.0, 0.80, 0.50)
+        draw_segment(42.0, 128.0, 25.0, 116.0, 0.95, 0.52)
+        draw_segment(42.0, 126.0, 59.0, 116.0, 0.95, 0.52)
+
+        # Distinct bush-like blossom clusters framing the upper branches (matching reference)
         lobes = [
-            (43.0, 105.0, 19.0, 14.0),
-            (25.0, 117.0, 16.5, 12.5),
-            (61.0, 116.0, 16.5, 12.0),
-            (13.0, 128.0, 13.5, 10.5),
-            (74.0, 126.0, 14.5, 10.5),
-            (38.0, 123.0, 16.5, 12.0),
-            (55.0, 129.0, 15.5, 10.5),
-            (27.0, 134.0, 13.5, 9.5),
-            (47.0, 92.0, 14.0, 9.5),
-            (30.0, 99.0, 13.5, 9.5),
-            (60.0, 102.0, 13.0, 9.5),
-            (69.0, 110.0, 11.5, 8.5),
-            (17.0, 110.0, 12.0, 8.5),
-            (12.0, 100.0, 10.5, 8.0),
-            (44.0, 115.0, 15.0, 11.5),
-            (22.0, 128.0, 13.0, 9.5),
-            (64.0, 135.0, 11.5, 8.5),
-            (46.0, 136.0, 11.0, 8.0),
+            # Top crown leaf bushes (with clefts so top Y-branches peek through)
+            (36.0, 93.0, 13.5, 9.5),
+            (59.0, 103.0, 13.5, 10.5),
+            (20.0, 107.0, 12.5, 9.5),
+            (46.0, 109.0, 13.0, 9.5),
+            (32.0, 104.0, 10.5, 8.0),
+            # Mid crown bushes
+            (25.0, 120.0, 14.0, 10.5),
+            (68.0, 123.0, 14.0, 10.0),
+            (11.0, 124.0, 11.5, 9.0),
+            (41.0, 124.0, 13.0, 10.0),
+            (55.0, 128.0, 13.5, 9.5),
+            # Lower overhanging leaf bushes
+            (20.0, 135.0, 12.0, 8.5),
+            (65.0, 139.0, 12.5, 8.5),
+            (34.0, 136.0, 11.0, 8.0),
+            (50.0, 136.0, 10.5, 7.5),
+            (12.0, 139.0, 9.5, 7.0),
         ]
 
         canopy_field = np.zeros((self.h, self.w), dtype=np.float32)
         canopy_light = np.zeros((self.h, self.w), dtype=np.float32)
         for cx, cy, rx, ry in lobes:
             d = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
-            val = 1.0 - d + 0.36 * (self.noise_fine - 0.5) + 0.18 * (self.noise_med - 0.5)
-            lobe_shade = clamp01(0.56 - 0.50 * ((yy - cy) / ry) - 0.24 * ((xx - cx) / rx))
+            # Crisp fuzzy bush-like leaf silhouette
+            val = 1.0 - d + 0.42 * (self.noise_fine - 0.5) + 0.20 * (self.noise_med - 0.5)
+            lobe_shade = clamp01(0.58 - 0.52 * ((yy - cy) / ry) - 0.24 * ((xx - cx) / rx))
             better = val > canopy_field
             canopy_field = np.maximum(canopy_field, val)
             canopy_light = np.where(better, lobe_shade, canopy_light)
 
-        # Dense core with forked main trunk/limbs peeking out cleanly below
-        leaf_gap = (canopy_field < 0.09) & (self.noise_fine < 0.34)
-        self.tree_canopy = (canopy_field > 0.03) & (~leaf_gap)
-        self.tree_trunk = trunk & ((~self.tree_canopy) | (yy > 132.0) | (self.noise_fine < 0.20))
+        # Crisp pixelated bush clusters with natural clefts between upper tufts
+        leaf_gap = (canopy_field < 0.14) & (self.noise_fine < 0.42)
+        self.tree_canopy = (canopy_field > 0.06) & (~leaf_gap)
+
+        # Keep lower trunk/fork + upper Y-branches visible in clefts & top crown pockets
+        upper_branch_peek = (canopy_field < 0.36) & (yy < 138.0)
+        self.tree_trunk = trunk & ((~self.tree_canopy) | (yy > 136.0) | upper_branch_peek)
 
         global_light = clamp01(0.56 - 0.45 * ((yy - 114.0) / 30.0) - 0.22 * ((xx - 42.0) / 35.0))
         self.canopy_light = clamp01(
-            0.55 * canopy_light
-            + 0.45 * global_light
-            + 0.22 * (self.noise_fine - 0.5)
+            0.58 * canopy_light
+            + 0.42 * global_light
+            + 0.24 * (self.noise_fine - 0.5)
         )
-        # Soft feathered canopy shadow cast onto sloping bank around root & bench
-        sh_d = np.sqrt(((xx - 44.0) / 32.0) ** 2 + ((yy - 186.0) / 8.0) ** 2)
-        self.tree_ground_shadow = np.where(
-            self.ground, smoothstep(1.05, 0.35, sh_d), 0.0
-        )
+        # Soft feathered canopy + bench contact shadow on the sloping bank
+        sh_tree = np.sqrt(((xx - 43.0) / 32.0) ** 2 + ((yy - 186.0) / 8.0) ** 2)
+        sh_bench = np.sqrt(((xx - 64.0) / 13.0) ** 2 + ((yy - 196.0) / 3.5) ** 2)
+        sh_comb = np.maximum(smoothstep(1.05, 0.35, sh_tree), 0.85 * smoothstep(1.05, 0.30, sh_bench))
+        self.tree_ground_shadow = np.where(self.ground, sh_comb, 0.0)
 
     def _build_foliage_extras(self, yy: np.ndarray, xx: np.ndarray) -> None:
         # Hanging vines from the right cliff top (visible in spring)
