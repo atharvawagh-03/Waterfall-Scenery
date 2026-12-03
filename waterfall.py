@@ -676,7 +676,7 @@ class SceneGeometry:
         self.boulder_shade = boulder_shade
         self.boulder_top = boulder_top
 
-        # Crisp, undistorted 3/4 perspective wooden park bench on the slope (x=54..75, y=185..198)
+        # Clean, perfectly straight wooden park bench on the left bank (x=54..73, y=185..197)
         bx0, by0 = 54, 185
         bench_wood = np.zeros((self.h, self.w), dtype=bool)
         bench_shade = np.zeros((self.h, self.w), dtype=np.float32)
@@ -684,43 +684,36 @@ class SceneGeometry:
 
         def paint_rect(x0: int, x1: int, y0: int, y1: int, shade: float, snow: bool = False) -> None:
             for xi in range(x0, x1 + 1):
-                # Subtle 1px perspective drop on the right third so planks stay crisp without stair-stepping
-                drop = 1 if xi >= bx0 + 13 else 0
-                for py in range(y0 + drop, y1 + drop + 1):
+                for py in range(y0, y1 + 1):
                     if 0 <= xi < self.w and 0 <= py < self.h:
                         bench_wood[py, xi] = True
                         bench_shade[py, xi] = shade
-                        if snow and py == y0 + drop:
+                        if snow and py == y0:
                             bench_snow[py, xi] = True
 
-        # Backrest: solid 2px top plank + 1px dark shadow groove + solid 2px lower plank
+        # Backrest: straight 2px top plank + 1px dark shadow groove + straight 2px lower plank
         paint_rect(bx0 + 1, bx0 + 18, by0, by0, shade=0.96, snow=True)
         paint_rect(bx0 + 1, bx0 + 18, by0 + 1, by0 + 1, shade=0.72)
         paint_rect(bx0 + 1, bx0 + 18, by0 + 2, by0 + 2, shade=0.22)
         paint_rect(bx0 + 1, bx0 + 18, by0 + 3, by0 + 3, shade=0.76)
         paint_rect(bx0 + 1, bx0 + 18, by0 + 4, by0 + 4, shade=0.48)
 
-        # Solid 2px seat deck extending forward-right in 3/4 view
-        paint_rect(bx0 + 1, bx0 + 20, by0 + 6, by0 + 6, shade=0.90, snow=True)
-        paint_rect(bx0 + 1, bx0 + 20, by0 + 7, by0 + 7, shade=0.38)
+        # Straight 2px seat deck
+        paint_rect(bx0, bx0 + 19, by0 + 6, by0 + 6, shade=0.90, snow=True)
+        paint_rect(bx0, bx0 + 19, by0 + 7, by0 + 7, shade=0.38)
 
-        # Sturdy legs, back posts & right-side 3/4 armrest frame
+        # Straight vertical legs, back posts & symmetrical armrests
         frame_pixels = [
-            # Back-left post & leg
-            *((bx0 + 1, py, 0.28) for py in range(by0, by0 + 11)),
-            # Front-left leg
+            *((bx0 + 1, py, 0.28) for py in range(by0, by0 + 12)),
+            *((bx0 + 18, py, 0.28) for py in range(by0, by0 + 12)),
             *((bx0 + 3, py, 0.22) for py in range(by0 + 7, by0 + 12)),
-            # Back-right post & leg
-            *((bx0 + 17, py, 0.28) for py in range(by0 + 1, by0 + 12)),
-            # Front-right post & leg
-            *((bx0 + 20, py, 0.25) for py in range(by0 + 6, by0 + 13)),
+            *((bx0 + 16, py, 0.22) for py in range(by0 + 7, by0 + 12)),
             # Left armrest
-            (bx0, by0 + 4, 0.65),
-            (bx0 + 1, by0 + 4, 0.65),
-            # Right armrest sloping gently forward
-            (bx0 + 18, by0 + 4, 0.78),
-            (bx0 + 19, by0 + 5, 0.78),
-            (bx0 + 20, by0 + 5, 0.62),
+            (bx0, by0 + 4, 0.72),
+            (bx0, by0 + 5, 0.62),
+            # Right armrest
+            (bx0 + 19, by0 + 4, 0.72),
+            (bx0 + 19, by0 + 5, 0.62),
         ]
         for fx, fy, fsh in frame_pixels:
             if 0 <= fx < self.w and 0 <= fy < self.h:
