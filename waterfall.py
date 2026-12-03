@@ -292,7 +292,7 @@ class SceneGeometry:
         self.idx_left_bush = flat_idx(self.left_bush)
         self.left_bush_noise_1d = self.noise_fine[self.left_bush, None]
         self.idx_bench = flat_idx(self.bench)
-        self.bench_noise_1d = self.noise_fine[self.bench, None]
+        self.bench_shade_1d = self.bench_shade[self.bench, None]
         self.idx_bench_snow = flat_idx(self.bench_snow)
 
         self.idx_trunk = flat_idx(self.tree_trunk)
@@ -520,31 +520,32 @@ class SceneGeometry:
         # Normalized horizontal position inside waterfall [0, 1]
         self.wf_u = clamp01((xx - wf_left[:, None]) / np.maximum(1.0, (wf_right - wf_left)[:, None]))
 
-        # Smooth organic plunge basin curving seamlessly into the canyon walls & stream (no flat ruler edge!)
-        pool_top = 171.0 + 7.0 * smoothstep(28.0, 48.0, np.abs(xx - 104.0)) + 2.0 * (self.noise_med - 0.5)
-        pool_hw = 46.0 - 20.0 * smoothstep(173.0, 192.0, yy) + 2.5 * (self.noise_med - 0.5)
-        pool_dist = np.abs(xx - 104.0) / np.maximum(1.0, pool_hw)
-        self.pool = (yy >= pool_top) & (yy <= 192.0) & (pool_dist <= 1.0)
+        # Calm plunge basin nestled beneath the waterfall mist, feeding the narrow S-wave stream
+        pool_top = 172.0 + 5.0 * smoothstep(26.0, 42.0, np.abs(xx - 106.0)) + 1.5 * (self.noise_med - 0.5)
+        pool_hw = 40.0 - 30.0 * smoothstep(173.0, 184.0, yy) + 1.5 * (self.noise_med - 0.5)
+        pool_dist = np.abs(xx - 108.0) / np.maximum(1.0, pool_hw)
+        self.pool = (yy >= pool_top) & (yy <= 184.0) & (pool_dist <= 1.0)
 
-        # Winding S-curve stream flowing out from the plunge basin to bottom edge
+        # Narrow graceful S-wave river winding from the plunge basin (y=180) to bottom edge (y=224)
+        q_river = clamp01((yy - 180.0) / 44.0)
         stream_cx = (
-            105.0
-            - 10.0 * np.sin(smoothstep(182.0, 206.0, yy) * math.pi)
-            + 21.0 * smoothstep(196.0, 224.0, yy)
+            114.0
+            - 16.0 * np.sin(q_river * 1.15 * math.pi)
+            + 14.0 * (q_river ** 1.3)
         )
         stream_hw = (
-            11.0
-            + 11.5 * smoothstep(184.0, 224.0, yy)
-            + 2.0 * (self.noise_med - 0.5)
+            5.0
+            + 7.5 * (q_river ** 1.1)
+            + 1.2 * (self.noise_med - 0.5)
         )
         stream_dist = np.abs(xx - stream_cx) / np.maximum(1.0, stream_hw)
-        self.stream = (yy >= 180.0) & (stream_dist <= 1.0)
+        self.stream = (yy >= 179.0) & (stream_dist <= 1.0)
         self.water_all = self.pool | self.stream
 
         # Shore / shallow edge mask for winter ice & frost
         self.ice_edge = self.water_all & (
             (stream_dist > 0.58)
-            | (pool_dist > 0.68)
+            | (pool_dist > 0.72)
             | (self.noise_med > 0.67)
         )
         self.stream_dist = stream_dist
@@ -552,38 +553,37 @@ class SceneGeometry:
         self.pool_d = pool_dist
 
     def _build_ground_and_bench(self, yy: np.ndarray, xx: np.ndarray) -> None:
-        # Left bank slopes smoothly downhill from far-left (y~160) to stream bank (y~192)
+        # Left bank slopes smoothly downhill from far-left (y~158) to water horizon (y~181)
         left_bank_top = (
-            160.0
-            + 29.0 * smoothstep(0.0, 92.0, xx)
-            + 7.0 * smoothstep(92.0, 118.0, xx)
-            - 2.2 * np.sin(xx * 0.08)
+            158.0
+            + 23.0 * smoothstep(0.0, 88.0, xx)
+            - 1.8 * np.sin(xx * 0.08)
         )
-        # Right bank slopes downhill from far-right (y~164) toward stream bank (y~188)
+        # Right bank slopes downhill from far-right (y~162) to water horizon (y~181)
         right_bank_top = (
-            188.0
-            - 24.0 * smoothstep(130.0, 191.0, xx)
-            + 2.0 * np.cos(xx * 0.11)
+            181.0
+            - 19.0 * smoothstep(132.0, 191.0, xx)
+            + 1.8 * np.cos(xx * 0.11)
         )
 
-        # Warm muddy/earthy shoreline border smoothly hugging the winding stream & basin edge
+        # Slim warm earthy shoreline border hugging the narrow S-wave stream
         shore_stream = (
             (yy >= 182.0)
             & (self.stream_dist > 1.0)
-            & (self.stream_dist <= 1.25 + 0.12 * self.noise_fine)
+            & (self.stream_dist <= 1.22 + 0.08 * self.noise_fine)
         )
         shore_pool = (
             (yy >= 178.0)
-            & (yy <= 189.0)
+            & (yy <= 184.0)
             & (self.pool_d > 1.0)
-            & (self.pool_d <= 1.18 + 0.08 * self.noise_fine)
+            & (self.pool_d <= 1.14 + 0.06 * self.noise_fine)
         )
         self.shore_bank = (
             (shore_stream | shore_pool)
             & (~self.water_all)
             & (
-                ((xx < self.stream_cx) & (yy >= left_bank_top - 4.0))
-                | ((xx >= self.stream_cx) & (yy >= right_bank_top - 4.0))
+                ((xx < self.stream_cx) & (yy >= left_bank_top - 3.0))
+                | ((xx >= self.stream_cx) & (yy >= right_bank_top - 3.0))
             )
         )
 
@@ -615,27 +615,51 @@ class SceneGeometry:
         self.boulder_shade = boulder_shade
         self.boulder_top = boulder_top
 
-        # Wooden park bench on the sloping left bank beside the tree: x in [55..77]
-        bx0, by0 = 56, 186
+        # Crisp 3/4 perspective wooden park bench on the sloping left bank (x=55..77, y=184..198)
+        bx0, by0 = 56, 184
+        bw = 19
         bench_wood = np.zeros((self.h, self.w), dtype=bool)
+        bench_shade = np.zeros((self.h, self.w), dtype=np.float32)
         bench_snow = np.zeros((self.h, self.w), dtype=bool)
-        slope = 0.12
-        for sy in (by0, by0 + 2, by0 + 4):
-            slat = (xx >= bx0) & (xx <= bx0 + 19) & (np.abs(yy - (sy + slope * (xx - bx0))) <= 0.6)
-            bench_wood |= slat
-            if sy == by0:
-                bench_snow |= slat & (yy <= sy + slope * (xx - bx0) + 0.1)
-        for sy in (by0 + 6, by0 + 7):
-            seat = (xx >= bx0 - 1) & (xx <= bx0 + 20) & (np.abs(yy - (sy + slope * (xx - bx0))) <= 0.65)
-            bench_wood |= seat
-            if sy == by0 + 6:
-                bench_snow |= seat
-        for lx in (bx0 + 2, bx0 + 17):
-            leg_y0 = by0 + slope * (lx - bx0)
-            legs = (np.abs(xx - lx) <= 0.85) & (yy >= leg_y0) & (yy <= leg_y0 + 11.5)
-            bench_wood |= legs
+
+        def paint_plank(x_start: int, x_end: int, y_left: int, y_right: int, thickness: int, shade: float, snow_top: bool = False) -> None:
+            for xi in range(x_start, x_end + 1):
+                t = (xi - x_start) / max(1, x_end - x_start)
+                yi = int(round(y_left + (y_right - y_left) * t))
+                for dy in range(thickness):
+                    py = yi + dy
+                    if 0 <= xi < self.w and 0 <= py < self.h:
+                        bench_wood[py, xi] = True
+                        bench_shade[py, xi] = shade if dy == 0 else max(0.15, shade - 0.28)
+                        if snow_top and dy == 0:
+                            bench_snow[py, xi] = True
+
+        # Legs & vertical back posts (dark shaded wood)
+        for lx, ly_top, ly_bot in (
+            (bx0 + 1, by0, by0 + 11),
+            (bx0 + bw - 2, by0 + 3, by0 + 14),
+            (bx0 - 1, by0 + 5, by0 + 11),
+            (bx0 + bw, by0 + 8, by0 + 14),
+        ):
+            for py in range(ly_top, ly_bot + 1):
+                if 0 <= lx < self.w and 0 <= py < self.h:
+                    bench_wood[py, lx] = True
+                    bench_shade[py, lx] = 0.22
+
+        # Backrest: 3 crisp solid horizontal slats following the bank's perspective slope
+        paint_plank(bx0, bx0 + bw - 1, by0, by0 + 3, thickness=1, shade=0.92, snow_top=True)
+        paint_plank(bx0, bx0 + bw - 1, by0 + 2, by0 + 5, thickness=1, shade=0.72, snow_top=False)
+        paint_plank(bx0, bx0 + bw - 1, by0 + 4, by0 + 7, thickness=1, shade=0.58, snow_top=False)
+
+        # Solid 2px-thick seat deck angled forward
+        paint_plank(bx0 - 1, bx0 + bw, by0 + 6, by0 + 9, thickness=2, shade=0.86, snow_top=True)
+
+        # Left and right side armrests connecting backrest to front posts
+        paint_plank(bx0 - 1, bx0 + 1, by0 + 5, by0 + 4, thickness=1, shade=0.78, snow_top=False)
+        paint_plank(bx0 + bw - 2, bx0 + bw, by0 + 7, by0 + 8, thickness=1, shade=0.78, snow_top=False)
 
         self.bench = bench_wood
+        self.bench_shade = bench_shade
         self.bench_snow = bench_snow
 
     def _build_tree(self, yy: np.ndarray, xx: np.ndarray) -> None:
@@ -1149,10 +1173,10 @@ class WaterfallRenderer:
         bush_l_win = lerp(snow_dark, snow_lit, g.left_bush_noise_1d)
         img_flat[g.idx_left_bush] = lerp(bush_l_spr, bush_l_win, st.snow_cover)
 
-        # Wooden park bench
-        w_lo = lerp(rgb(0.36, 0.22, 0.13), rgb(0.13, 0.10, 0.14), st.night)
-        w_hi = lerp(rgb(0.58, 0.39, 0.23), rgb(0.24, 0.18, 0.22), st.night)
-        img_flat[g.idx_bench] = lerp(w_lo, w_hi, g.bench_noise_1d)
+        # Wooden park bench (clean shaded 3D planks + snow dusting)
+        w_lo = lerp(rgb(0.28, 0.16, 0.09), rgb(0.10, 0.08, 0.12), st.night)
+        w_hi = lerp(rgb(0.64, 0.44, 0.25), rgb(0.26, 0.20, 0.24), st.night)
+        img_flat[g.idx_bench] = lerp(w_lo, w_hi, g.bench_shade_1d)
         if st.snow_cover > 0.02:
             img_flat[g.idx_bench_snow] = lerp(img_flat[g.idx_bench_snow], snow_lit, st.snow_cover * 0.92)
 
