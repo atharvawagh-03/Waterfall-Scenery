@@ -282,8 +282,15 @@ class SceneGeometry:
         self.idx_ground = flat_idx(self.ground)
         self.ground_shade_1d = self.ground_shade[self.ground, None]
         self.ground_shadow_1d = self.tree_ground_shadow[self.ground, None]
+        self.idx_shore = flat_idx(self.shore_bank)
+        self.shore_noise_1d = self.noise_fine[self.shore_bank, None]
+        self.idx_boulders = flat_idx(self.boulders)
+        self.boulder_shade_1d = self.boulder_shade[self.boulders, None]
+        self.boulder_top_1d = self.boulder_top[self.boulders, None]
         self.idx_right_bush = flat_idx(self.right_bush)
         self.right_bush_noise_1d = self.noise_fine[self.right_bush, None]
+        self.idx_left_bush = flat_idx(self.left_bush)
+        self.left_bush_noise_1d = self.noise_fine[self.left_bush, None]
         self.idx_bench = flat_idx(self.bench)
         self.bench_noise_1d = self.noise_fine[self.bench, None]
         self.idx_bench_snow = flat_idx(self.bench_snow)
@@ -305,12 +312,12 @@ class SceneGeometry:
         )[self.waterfall, None]
         self.wf_center_glow_1d = (1.0 - 0.55 * np.abs(self.wf_u - 0.48) * 2.0)[self.waterfall]
         self.wf_crest_1d = (smoothstep(37.0, 32.0, self.yy) * 0.55)[self.waterfall]
-        self.wf_plunge_fade_1d = smoothstep(145.0, 166.0, self.yy[self.waterfall])
+        self.wf_plunge_fade_1d = smoothstep(140.0, 174.0, self.yy[self.waterfall])
 
         self.wa_ys, self.wa_xs = np.nonzero(self.water_all)
         self.idx_wa = (self.wa_ys * w + self.wa_xs).astype(np.int32)
         self.pool_foam_1d = np.exp(
-            -(((self.xx[self.water_all] - 105.0) / 28.0) ** 2 + ((self.yy[self.water_all] - 166.0) / 7.0) ** 2)
+            -(((self.xx[self.water_all] - 104.0) / 30.0) ** 2 + ((self.yy[self.water_all] - 172.0) / 8.0) ** 2)
         )
         wa_yy = self.yy[self.water_all]
         wa_xx = self.xx[self.water_all]
@@ -319,11 +326,26 @@ class SceneGeometry:
         self.idx_ice = flat_idx(self.ice_edge)
         self.ice_edge_noise_1d = self.noise_fine[self.ice_edge, None]
 
-        mist_d = ((self.xx - 104.5) / 39.0) ** 2 + ((self.yy - 163.0) / 14.0) ** 2
-        mist_falloff = np.exp(-mist_d * 1.15)
+        # Multi-lobed billowing fog field rising from waterfall plunge base
+        fog_lobes = [
+            (104.0, 162.0, 38.0, 16.0, 1.00),
+            (74.0, 165.0, 24.0, 13.0, 0.94),
+            (132.0, 163.0, 26.0, 14.0, 0.94),
+            (91.0, 149.0, 24.0, 16.0, 0.82),
+            (116.0, 147.0, 23.0, 15.0, 0.80),
+            (104.0, 135.0, 22.0, 15.0, 0.56),
+            (80.0, 154.0, 19.0, 12.0, 0.72),
+            (128.0, 152.0, 20.0, 13.0, 0.70),
+        ]
+        mist_falloff = np.zeros((self.h, self.w), dtype=np.float32)
+        for fx, fy, rx, ry, amp in fog_lobes:
+            d2 = ((self.xx - fx) / rx) ** 2 + ((self.yy - fy) / ry) ** 2
+            mist_falloff = np.maximum(mist_falloff, amp * np.exp(-d2 * 0.95))
+        # Soft feather into calm plunge pool ripples below y=174
+        mist_falloff *= smoothstep(184.0, 170.0, self.yy)
         mist_mask = (
             (self.waterfall | self.water_all | self.canyon_recess | self.left_cliff | self.right_cliff | self.ground)
-            & (mist_falloff > 0.015)
+            & (mist_falloff > 0.02)
         )
         self.mist_ys, self.mist_xs = np.nonzero(mist_mask)
         self.idx_mist = (self.mist_ys * w + self.mist_xs).astype(np.int32)
@@ -396,10 +418,10 @@ class SceneGeometry:
             & (yy < 185.0)
         )
 
-        # Recessed canyon back-wall shadows behind waterfall & cliffs (never sky below lip!)
+        # Recessed canyon back-wall shadows behind waterfall & cliffs (never sky or black gaps!)
         self.canyon_recess = (
             (yy >= 33.0)
-            & (yy < 185.0)
+            & (yy < 200.0)
             & (~self.left_cliff)
             & (~self.right_cliff)
         )
@@ -481,15 +503,15 @@ class SceneGeometry:
 
     def _build_water(self, yy: np.ndarray, xx: np.ndarray) -> None:
         y1 = yy[:, 0]
-        # Waterfall starts at y=33, drops to plunge pool around y=166
-        wf_left = 77.5 - 4.5 * smoothstep(33.0, 165.0, y1) + 1.2 * np.sin(y1 * 0.17)
-        wf_right = 131.5 + 4.5 * smoothstep(33.0, 165.0, y1) + 1.2 * np.cos(y1 * 0.15)
+        # Waterfall starts at y=33, drops down behind rising plunge mist to y=175
+        wf_left = 77.5 - 5.5 * smoothstep(33.0, 174.0, y1) + 1.2 * np.sin(y1 * 0.17)
+        wf_right = 131.5 + 5.5 * smoothstep(33.0, 174.0, y1) + 1.2 * np.cos(y1 * 0.15)
         self.wf_left = wf_left
         self.wf_right = wf_right
 
         self.waterfall = (
             (yy >= 32.0)
-            & (yy <= 167.0)
+            & (yy <= 176.0)
             & (xx >= wf_left[:, None])
             & (xx <= wf_right[:, None])
             & (~self.left_cliff)
@@ -498,67 +520,126 @@ class SceneGeometry:
         # Normalized horizontal position inside waterfall [0, 1]
         self.wf_u = clamp01((xx - wf_left[:, None]) / np.maximum(1.0, (wf_right - wf_left)[:, None]))
 
-        # Plunge pool ellipse around (104, 169) with organic shoreline rocks/noise
-        pool_d = ((xx - 104.0) / 34.0) ** 2 + ((yy - 169.0) / 10.5) ** 2
-        self.pool = (pool_d <= 1.0 + 0.34 * (self.noise_med - 0.5) + 0.16 * (self.noise_fine - 0.5)) & (yy >= 159.0)
+        # Smooth organic plunge basin curving seamlessly into the canyon walls & stream (no flat ruler edge!)
+        pool_top = 171.0 + 7.0 * smoothstep(28.0, 48.0, np.abs(xx - 104.0)) + 2.0 * (self.noise_med - 0.5)
+        pool_hw = 46.0 - 20.0 * smoothstep(173.0, 192.0, yy) + 2.5 * (self.noise_med - 0.5)
+        pool_dist = np.abs(xx - 104.0) / np.maximum(1.0, pool_hw)
+        self.pool = (yy >= pool_top) & (yy <= 192.0) & (pool_dist <= 1.0)
 
-        # Winding stream from y=168 down to bottom edge (224)
-        stream_cx = 104.0 + 13.0 * smoothstep(168.0, 224.0, yy) + 5.0 * np.sin((yy - 168.0) * 0.11)
-        stream_hw = 13.5 + 14.5 * smoothstep(168.0, 224.0, yy) + 2.8 * (self.noise_med - 0.5)
+        # Winding S-curve stream flowing out from the plunge basin to bottom edge
+        stream_cx = (
+            105.0
+            - 10.0 * np.sin(smoothstep(182.0, 206.0, yy) * math.pi)
+            + 21.0 * smoothstep(196.0, 224.0, yy)
+        )
+        stream_hw = (
+            11.0
+            + 11.5 * smoothstep(184.0, 224.0, yy)
+            + 2.0 * (self.noise_med - 0.5)
+        )
         stream_dist = np.abs(xx - stream_cx) / np.maximum(1.0, stream_hw)
-        self.stream = (yy >= 166.0) & (stream_dist <= 1.0)
+        self.stream = (yy >= 180.0) & (stream_dist <= 1.0)
         self.water_all = self.pool | self.stream
 
         # Shore / shallow edge mask for winter ice & frost
         self.ice_edge = self.water_all & (
-            (stream_dist > 0.56)
-            | (pool_d > 0.58)
-            | (self.noise_med > 0.65)
+            (stream_dist > 0.58)
+            | (pool_dist > 0.68)
+            | (self.noise_med > 0.67)
         )
+        self.stream_dist = stream_dist
+        self.stream_cx = stream_cx
+        self.pool_d = pool_dist
 
     def _build_ground_and_bench(self, yy: np.ndarray, xx: np.ndarray) -> None:
-        # Left bank slopes up gently toward far left; right bank slopes up on bottom right
-        left_bank_top = 166.0 + 11.0 * smoothstep(0.0, 95.0, xx) - 4.0 * np.sin(xx * 0.08)
-        right_bank_top = 172.0 - 9.0 * smoothstep(135.0, 192.0, xx) + 2.5 * np.cos(xx * 0.11)
-
-        left_ground = (yy >= left_bank_top) & (~self.water_all) & (xx < 118.0)
-        right_ground = (yy >= right_bank_top) & (~self.water_all) & (xx >= 118.0)
-        self.ground = (left_ground | right_ground) & (yy >= 160.0)
-        self.ground_shade = clamp01(
-            0.52
-            + 0.28 * (self.noise_med - 0.5)
-            + 0.22 * smoothstep(170.0, 215.0, yy)
-            - 0.15 * smoothstep(10.0, 70.0, xx)
+        # Left bank slopes smoothly downhill from far-left (y~160) to stream bank (y~192)
+        left_bank_top = (
+            160.0
+            + 29.0 * smoothstep(0.0, 92.0, xx)
+            + 7.0 * smoothstep(92.0, 118.0, xx)
+            - 2.2 * np.sin(xx * 0.08)
         )
-        # Grass tuft texture
+        # Right bank slopes downhill from far-right (y~164) toward stream bank (y~188)
+        right_bank_top = (
+            188.0
+            - 24.0 * smoothstep(130.0, 191.0, xx)
+            + 2.0 * np.cos(xx * 0.11)
+        )
+
+        # Warm muddy/earthy shoreline border smoothly hugging the winding stream & basin edge
+        shore_stream = (
+            (yy >= 182.0)
+            & (self.stream_dist > 1.0)
+            & (self.stream_dist <= 1.25 + 0.12 * self.noise_fine)
+        )
+        shore_pool = (
+            (yy >= 178.0)
+            & (yy <= 189.0)
+            & (self.pool_d > 1.0)
+            & (self.pool_d <= 1.18 + 0.08 * self.noise_fine)
+        )
+        self.shore_bank = (
+            (shore_stream | shore_pool)
+            & (~self.water_all)
+            & (
+                ((xx < self.stream_cx) & (yy >= left_bank_top - 4.0))
+                | ((xx >= self.stream_cx) & (yy >= right_bank_top - 4.0))
+            )
+        )
+
+        left_ground = (yy >= left_bank_top) & (~self.water_all) & (~self.shore_bank) & (xx < self.stream_cx)
+        right_ground = (yy >= right_bank_top) & (~self.water_all) & (~self.shore_bank) & (xx >= self.stream_cx)
+        self.ground = left_ground | right_ground
+        self.ground_shade = clamp01(
+            0.54
+            + 0.28 * (self.noise_med - 0.5)
+            + 0.20 * smoothstep(170.0, 218.0, yy)
+            - 0.16 * smoothstep(8.0, 80.0, xx)
+        )
         self.grass_tuft = self.ground & (self.noise_fine > 0.62)
 
-        # Wooden park bench on left bank beside the tree: x in [55..76], y in [181..194]
-        bx0, by0 = 56, 182
+        # Two mossy/snow-dusted boulders in bottom-left grass (like the screenshots)
+        boulder_specs = [(14.0, 206.0, 11.5, 6.2), (31.0, 209.0, 9.0, 5.2)]
+        boulder_mask = np.zeros((self.h, self.w), dtype=bool)
+        boulder_shade = np.zeros((self.h, self.w), dtype=np.float32)
+        boulder_top = np.zeros((self.h, self.w), dtype=np.float32)
+        for bx, by, rx, ry in boulder_specs:
+            bd = np.sqrt(((xx - bx) / rx) ** 2 + ((yy - by) / ry) ** 2)
+            bm = bd + 0.18 * (self.noise_fine - 0.5) <= 1.0
+            sh = clamp01(0.55 - 0.45 * ((yy - by) / ry) - 0.25 * ((xx - bx) / rx) + 0.15 * (self.noise_fine - 0.5))
+            top_snow = smoothstep(0.15, 0.75, ((by - yy) / ry) + 0.25 * (self.noise_fine - 0.5))
+            boulder_shade = np.where(bm, sh, boulder_shade)
+            boulder_top = np.where(bm, top_snow, boulder_top)
+            boulder_mask |= bm
+        self.boulders = boulder_mask
+        self.boulder_shade = boulder_shade
+        self.boulder_top = boulder_top
+
+        # Wooden park bench on the sloping left bank beside the tree: x in [55..77]
+        bx0, by0 = 56, 186
         bench_wood = np.zeros((self.h, self.w), dtype=bool)
         bench_snow = np.zeros((self.h, self.w), dtype=bool)
-        # Backrest slats (slight perspective tilt)
+        slope = 0.12
         for sy in (by0, by0 + 2, by0 + 4):
-            slat = (xx >= bx0) & (xx <= bx0 + 18) & (np.abs(yy - (sy + 0.08 * (xx - bx0))) <= 0.6)
+            slat = (xx >= bx0) & (xx <= bx0 + 19) & (np.abs(yy - (sy + slope * (xx - bx0))) <= 0.6)
             bench_wood |= slat
             if sy == by0:
-                bench_snow |= slat & (yy <= sy + 0.08 * (xx - bx0) + 0.1)
-        # Seat slats
+                bench_snow |= slat & (yy <= sy + slope * (xx - bx0) + 0.1)
         for sy in (by0 + 6, by0 + 7):
-            seat = (xx >= bx0 - 1) & (xx <= bx0 + 19) & (np.abs(yy - (sy + 0.08 * (xx - bx0))) <= 0.65)
+            seat = (xx >= bx0 - 1) & (xx <= bx0 + 20) & (np.abs(yy - (sy + slope * (xx - bx0))) <= 0.65)
             bench_wood |= seat
             if sy == by0 + 6:
                 bench_snow |= seat
-        # Legs & armrests
-        for lx in (bx0 + 2, bx0 + 16):
-            legs = (np.abs(xx - lx) <= 0.85) & (yy >= by0) & (yy <= by0 + 12)
+        for lx in (bx0 + 2, bx0 + 17):
+            leg_y0 = by0 + slope * (lx - bx0)
+            legs = (np.abs(xx - lx) <= 0.85) & (yy >= leg_y0) & (yy <= leg_y0 + 11.5)
             bench_wood |= legs
 
         self.bench = bench_wood
         self.bench_snow = bench_snow
 
     def _build_tree(self, yy: np.ndarray, xx: np.ndarray) -> None:
-        # Hero tree rooted at (39, 185) on the left bank
+        # Hero tree rooted at (40, 184) on the sloping left bank
         trunk = np.zeros((self.h, self.w), dtype=bool)
 
         def draw_segment(x0: float, y0: float, x1: float, y1: float, r0: float, r1: float) -> None:
@@ -574,59 +655,64 @@ class SceneGeometry:
             trunk |= dist <= rad
 
         # Main curved trunk & root flare
-        draw_segment(39.0, 187.0, 41.0, 166.0, 4.2, 2.7)
-        draw_segment(41.0, 166.0, 43.0, 146.0, 2.7, 2.0)
-        # Primary limbs
-        draw_segment(42.5, 152.0, 23.0, 134.0, 1.9, 0.9)
-        draw_segment(43.0, 146.0, 40.0, 118.0, 1.8, 0.8)
-        draw_segment(43.0, 147.0, 62.0, 129.0, 1.8, 0.9)
-        draw_segment(32.0, 142.0, 18.0, 125.0, 1.2, 0.7)
-        draw_segment(53.0, 138.0, 72.0, 127.0, 1.2, 0.7)
-        # Small roots
-        draw_segment(39.0, 186.0, 32.0, 189.0, 1.6, 0.6)
-        draw_segment(40.0, 186.0, 47.0, 189.0, 1.6, 0.6)
+        draw_segment(39.0, 186.0, 42.0, 163.0, 4.3, 2.8)
+        draw_segment(42.0, 163.0, 44.5, 142.0, 2.8, 2.0)
+        # Primary limbs & fine interior twigs
+        draw_segment(43.5, 148.0, 22.0, 130.0, 2.0, 0.85)
+        draw_segment(44.5, 142.0, 42.0, 113.0, 1.9, 0.85)
+        draw_segment(44.5, 144.0, 64.0, 126.0, 1.9, 0.85)
+        draw_segment(32.0, 138.0, 16.0, 121.0, 1.2, 0.65)
+        draw_segment(54.0, 135.0, 73.0, 124.0, 1.2, 0.65)
+        draw_segment(43.0, 127.0, 56.0, 114.0, 1.0, 0.55)
+        # Grounded roots
+        draw_segment(39.0, 185.0, 32.0, 188.0, 1.6, 0.6)
+        draw_segment(40.0, 185.0, 46.5, 188.0, 1.6, 0.6)
 
-        # Organic multi-lobe canopy clusters with fine pixel-art leaf dither & branch gaps
+        # Denser, richer multi-lobe canopy dome (18 overlapping organic clusters)
         lobes = [
-            (42.0, 108.0, 17.5, 13.0),
-            (25.0, 121.0, 15.0, 11.5),
-            (60.0, 120.0, 15.5, 11.5),
-            (15.0, 132.0, 12.5, 9.5),
-            (73.0, 130.0, 13.5, 9.5),
-            (37.0, 128.0, 14.5, 10.5),
-            (54.0, 133.0, 14.0, 9.5),
-            (27.0, 139.0, 11.5, 8.5),
-            (47.0, 96.0, 12.5, 8.5),
-            (30.0, 104.0, 11.5, 8.5),
-            (59.0, 107.0, 11.5, 8.5),
-            (67.0, 114.0, 10.0, 7.5),
-            (19.0, 115.0, 10.0, 7.5),
+            (43.0, 105.0, 19.0, 14.0),
+            (25.0, 117.0, 16.5, 12.5),
+            (61.0, 116.0, 16.5, 12.0),
+            (13.0, 128.0, 13.5, 10.5),
+            (74.0, 126.0, 14.5, 10.5),
+            (38.0, 123.0, 16.5, 12.0),
+            (55.0, 129.0, 15.5, 10.5),
+            (27.0, 134.0, 13.5, 9.5),
+            (47.0, 92.0, 14.0, 9.5),
+            (30.0, 99.0, 13.5, 9.5),
+            (60.0, 102.0, 13.0, 9.5),
+            (69.0, 110.0, 11.5, 8.5),
+            (17.0, 110.0, 12.0, 8.5),
+            (12.0, 100.0, 10.5, 8.0),
+            (44.0, 115.0, 15.0, 11.5),
+            (22.0, 128.0, 13.0, 9.5),
+            (64.0, 135.0, 11.5, 8.5),
+            (46.0, 136.0, 11.0, 8.0),
         ]
 
         canopy_field = np.zeros((self.h, self.w), dtype=np.float32)
         canopy_light = np.zeros((self.h, self.w), dtype=np.float32)
         for cx, cy, rx, ry in lobes:
             d = np.sqrt(((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2)
-            # Crisp pixelated leaf cluster boundary with organic edge scatter
-            val = 1.0 - d + 0.44 * (self.noise_fine - 0.5) + 0.22 * (self.noise_med - 0.5)
-            lobe_shade = clamp01(0.54 - 0.48 * ((yy - cy) / ry) - 0.24 * ((xx - cx) / rx))
+            val = 1.0 - d + 0.36 * (self.noise_fine - 0.5) + 0.18 * (self.noise_med - 0.5)
+            lobe_shade = clamp01(0.56 - 0.50 * ((yy - cy) / ry) - 0.24 * ((xx - cx) / rx))
             better = val > canopy_field
             canopy_field = np.maximum(canopy_field, val)
             canopy_light = np.where(better, lobe_shade, canopy_light)
 
-        # Add tiny interior leaf-gap cutouts so branches peek through naturally
-        leaf_gap = (canopy_field < 0.24) & (self.noise_fine < 0.36)
-        self.tree_canopy = (canopy_field > 0.12) & (~leaf_gap)
-        self.tree_trunk = trunk & (~self.tree_canopy | (yy > 147.0))
-        # Global + per-lobe lighting for rich pixel-art blossom clusters
-        global_light = clamp01(0.55 - 0.45 * ((yy - 118.0) / 30.0) - 0.20 * ((xx - 42.0) / 35.0))
+        # Dense core with forked main trunk/limbs peeking out cleanly below
+        leaf_gap = (canopy_field < 0.09) & (self.noise_fine < 0.34)
+        self.tree_canopy = (canopy_field > 0.03) & (~leaf_gap)
+        self.tree_trunk = trunk & ((~self.tree_canopy) | (yy > 132.0) | (self.noise_fine < 0.20))
+
+        global_light = clamp01(0.56 - 0.45 * ((yy - 114.0) / 30.0) - 0.22 * ((xx - 42.0) / 35.0))
         self.canopy_light = clamp01(
             0.55 * canopy_light
             + 0.45 * global_light
-            + 0.24 * (self.noise_fine - 0.5)
+            + 0.22 * (self.noise_fine - 0.5)
         )
-        # Soft feathered canopy shadow cast onto bank around root & bench
-        sh_d = np.sqrt(((xx - 44.0) / 31.0) ** 2 + ((yy - 187.0) / 7.5) ** 2)
+        # Soft feathered canopy shadow cast onto sloping bank around root & bench
+        sh_d = np.sqrt(((xx - 44.0) / 32.0) ** 2 + ((yy - 186.0) / 8.0) ** 2)
         self.tree_ground_shadow = np.where(
             self.ground, smoothstep(1.05, 0.35, sh_d), 0.0
         )
@@ -674,9 +760,11 @@ class SceneGeometry:
         self.vines = vine_mask & self.right_cliff
         self.icicles = icicle_mask & (self.right_cliff | self.left_cliff)
 
-        # Small foreground bush on far bottom-right bank
-        bush_d = ((xx - 183.0) / 14.0) ** 2 + ((yy - 176.0) / 10.0) ** 2
-        self.right_bush = (bush_d + 0.3 * (self.noise_fine - 0.5) <= 1.0) & (yy >= 164.0)
+        # Foreground bushes on far bottom-right and bottom-left banks
+        bush_r = ((xx - 183.0) / 14.0) ** 2 + ((yy - 169.0) / 12.0) ** 2
+        self.right_bush = (bush_r + 0.3 * (self.noise_fine - 0.5) <= 1.0) & (yy >= 154.0)
+        bush_l = ((xx - 4.0) / 10.0) ** 2 + ((yy - 160.0) / 9.0) ** 2
+        self.left_bush = (bush_l + 0.3 * (self.noise_fine - 0.5) <= 1.0) & (yy >= 149.0)
 
 
 class ParticleSystems:
@@ -1000,10 +1088,12 @@ class WaterfallRenderer:
             i_hi = lerp(rgb(0.90, 0.95, 0.99), rgb(0.52, 0.65, 0.84), st.night)
             img_flat[g.idx_ice] = lerp(img_flat[g.idx_ice], lerp(i_lo, i_hi, g.ice_edge_noise_1d), st.ice_cover * 0.84)
 
-        # Volumetric mist cloud ONLY where falloff > 0.015 (~3.5k pixels)
-        mist_n = 0.60 + 0.40 * g.flow_a[(g.mist_ys + int(st.t * 14.0)) % h2, g.mist_xs]
-        ma_1d = clamp01(g.mist_falloff_1d * mist_n * 0.72)[:, None]
-        mist_col = lerp(rgb(0.87, 0.93, 0.99), rgb(0.45, 0.58, 0.84), st.night)
+        # Billowing rising fog clouds at bottom of waterfall (scrolls upward + drifts)
+        fog_up_a = g.flow_a[(g.mist_ys + int(st.t * 16.0)) % h2, (g.mist_xs - int(st.t * 3.0)) % w]
+        fog_up_b = g.flow_b[(g.mist_ys + int(st.t * 24.0)) % h2, (g.mist_xs + int(st.t * 2.0)) % w]
+        mist_n = 0.35 + 0.65 * smoothstep(0.22, 0.85, 0.55 * fog_up_a + 0.45 * fog_up_b)
+        ma_1d = clamp01(g.mist_falloff_1d * mist_n * 1.05)[:, None]
+        mist_col = lerp(rgb(0.93, 0.96, 1.00), rgb(0.56, 0.67, 0.92), st.night)
         img_flat[g.idx_mist] = img_flat[g.idx_mist] * (1.0 - ma_1d) + mist_col * ma_1d
 
         # Vectorized rising animated spray droplets
@@ -1023,8 +1113,14 @@ class WaterfallRenderer:
     def _render_foreground(self, img_flat: np.ndarray, st: CycleState) -> None:
         g = self.geo
 
+        # Warm earthy/muddy shoreline border hugging the winding stream
+        shore_day = lerp(rgb(0.46, 0.34, 0.31), rgb(0.56, 0.34, 0.23), st.spring)
+        shore_night = rgb(0.14, 0.11, 0.15)
+        shore_col = lerp(shore_day, shore_night, st.night) * (0.85 + 0.30 * g.shore_noise_1d)
+        img_flat[g.idx_shore] = shore_col
+
         g_dark = lerp(rgb(0.24, 0.44, 0.14), rgb(0.08, 0.16, 0.14), st.night)
-        g_lit = lerp(rgb(0.52, 0.75, 0.22), rgb(0.18, 0.32, 0.22), st.night)
+        g_lit = lerp(rgb(0.54, 0.77, 0.23), rgb(0.18, 0.32, 0.22), st.night)
         grass_col = lerp(g_dark, g_lit, g.ground_shade_1d)
 
         snow_dark = lerp(rgb(0.68, 0.76, 0.88), rgb(0.28, 0.37, 0.56), st.night)
@@ -1034,14 +1130,28 @@ class WaterfallRenderer:
         ground_col = lerp(grass_col, snow_col, st.snow_cover)
         img_flat[g.idx_ground] = ground_col * (1.0 - 0.34 * g.ground_shadow_1d)
 
-        b_lo = lerp(rgb(0.22, 0.44, 0.14), rgb(0.07, 0.15, 0.14), st.night)
-        b_hi = lerp(rgb(0.44, 0.66, 0.22), rgb(0.14, 0.26, 0.20), st.night)
-        bush_spr = lerp(b_lo, b_hi, g.right_bush_noise_1d)
-        bush_win = lerp(snow_dark, snow_lit, g.right_bush_noise_1d)
-        img_flat[g.idx_right_bush] = lerp(bush_spr, bush_win, st.snow_cover)
+        # Smooth boulders on bottom-left bank
+        rock_lo = lerp(rgb(0.26, 0.25, 0.30), rgb(0.09, 0.10, 0.15), st.night)
+        rock_hi = lerp(rgb(0.52, 0.50, 0.54), rgb(0.20, 0.22, 0.30), st.night)
+        rock_col = lerp(rock_lo, rock_hi, g.boulder_shade_1d)
+        if st.snow_cover > 0.02:
+            rock_col = lerp(rock_col, snow_lit, g.boulder_top_1d * (st.snow_cover * 0.88))
+        img_flat[g.idx_boulders] = rock_col
 
+        # Right and left foreground bushes
+        b_lo = lerp(rgb(0.22, 0.44, 0.14), rgb(0.07, 0.15, 0.14), st.night)
+        b_hi = lerp(rgb(0.46, 0.68, 0.22), rgb(0.14, 0.26, 0.20), st.night)
+        bush_r_spr = lerp(b_lo, b_hi, g.right_bush_noise_1d)
+        bush_r_win = lerp(snow_dark, snow_lit, g.right_bush_noise_1d)
+        img_flat[g.idx_right_bush] = lerp(bush_r_spr, bush_r_win, st.snow_cover)
+
+        bush_l_spr = lerp(b_lo, b_hi, g.left_bush_noise_1d)
+        bush_l_win = lerp(snow_dark, snow_lit, g.left_bush_noise_1d)
+        img_flat[g.idx_left_bush] = lerp(bush_l_spr, bush_l_win, st.snow_cover)
+
+        # Wooden park bench
         w_lo = lerp(rgb(0.36, 0.22, 0.13), rgb(0.13, 0.10, 0.14), st.night)
-        w_hi = lerp(rgb(0.56, 0.37, 0.22), rgb(0.24, 0.18, 0.22), st.night)
+        w_hi = lerp(rgb(0.58, 0.39, 0.23), rgb(0.24, 0.18, 0.22), st.night)
         img_flat[g.idx_bench] = lerp(w_lo, w_hi, g.bench_noise_1d)
         if st.snow_cover > 0.02:
             img_flat[g.idx_bench_snow] = lerp(img_flat[g.idx_bench_snow], snow_lit, st.snow_cover * 0.92)
