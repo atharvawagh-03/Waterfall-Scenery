@@ -66,6 +66,7 @@ def value_noise_2d(
     scale_x: float,
     seed: int,
     repeat_y: int = 0,
+    repeat_x: int = 0,
 ) -> np.ndarray:
     """Fast vectorized bilinear value noise over a (h, w) grid."""
     rng = np.random.default_rng(seed)
@@ -73,6 +74,8 @@ def value_noise_2d(
     gw = max(4, int(math.ceil(w / scale_x)) + 2)
     if repeat_y > 0:
         gh = max(2, repeat_y)
+    if repeat_x > 0:
+        gw = max(2, repeat_x)
     grid = rng.random((gh, gw), dtype=np.float32)
 
     yy = np.arange(h, dtype=np.float32)[:, None] / scale_y
@@ -91,8 +94,12 @@ def value_noise_2d(
     else:
         y0m = np.clip(y0, 0, gh - 1)
         y1m = np.clip(y0 + 1, 0, gh - 1)
-    x0m = np.clip(x0, 0, gw - 1)
-    x1m = np.clip(x0 + 1, 0, gw - 1)
+    if repeat_x > 0:
+        x0m = x0 % gw
+        x1m = (x0 + 1) % gw
+    else:
+        x0m = np.clip(x0, 0, gw - 1)
+        x1m = np.clip(x0 + 1, 0, gw - 1)
 
     v00 = grid[y0m, x0m]
     v01 = grid[y0m, x1m]
@@ -231,6 +238,10 @@ class SceneGeometry:
         self.flow_a = value_noise_2d(h * 2, w, 14.0, 2.4, seed=401, repeat_y=32)
         self.flow_b = value_noise_2d(h * 2, w, 7.5, 1.6, seed=402, repeat_y=48)
         self.flow_c = value_noise_2d(h * 2, w, 4.0, 1.1, seed=403, repeat_y=64)
+
+        # Seamless horizontal surface ripples for the river & plunge pool
+        self.horiz_a = value_noise_2d(h, w * 2, 1.6, 12.0, seed=501, repeat_x=32)
+        self.horiz_b = value_noise_2d(h, w * 2, 1.2, 7.0, seed=502, repeat_x=48)
 
         self._build_terrain(yy, xx)
         self._build_water(yy, xx)
@@ -1098,10 +1109,14 @@ class WaterfallRenderer:
 
         img_flat[g.idx_wf] = lerp(w_deep, w_foam, foam_intensity[:, None]) * g.wf_u_edge_1d
 
-        # Evaluate stream ripples ONLY on water pixels (~2.8k)
+        # Evaluate horizontal river & pool surface ripples flowing horizontally
+        w2 = w * 2
         wa_ys, wa_xs = g.wa_ys, g.wa_xs
-        rip = 0.5 * g.flow_b[(wa_ys - int(st.t * 22.0)) % h2, wa_xs] + 0.5 * g.flow_c[(wa_ys - int(st.t * 34.0)) % h2, wa_xs]
-        stream_val = clamp01(0.20 + 0.55 * rip + 0.65 * g.pool_foam_1d)
+        rip = (
+            0.55 * g.horiz_a[wa_ys, (wa_xs - int(st.t * 20.0)) % w2]
+            + 0.45 * g.horiz_b[wa_ys, (wa_xs + int(st.t * 14.0)) % w2]
+        )
+        stream_val = clamp01(0.18 + 0.56 * rip + 0.65 * g.pool_foam_1d)
         if st.moon > 0.05:
             stream_val = clamp01(stream_val + g.shimmer_1d * (rip > 0.54) * (0.55 * st.moon))
 
